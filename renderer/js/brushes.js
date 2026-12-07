@@ -458,7 +458,7 @@ let scratch = null;
  * Returns { w, h, ox, oy, mask: Float32Array, hard }
  * Stamp pixel (i,j) lands on canvas pixel (floor(dabX) - ox + i, floor(dabY) - oy + j).
  */
-export function makeStamp(shape, variant, size, seed, falloff, antialias, density = 100) {
+export function makeStamp(shape, variant, size, seed, falloff, antialias, density = 100, flip = false) {
   const dens = Math.max(0.1, density / 100);
   const L = Math.max(1, size);
   const E = Math.ceil(L / 2 + 8);
@@ -515,12 +515,25 @@ export function makeStamp(shape, variant, size, seed, falloff, antialias, densit
     }
     mask[j * w + i] = v;
   }
-  return { w, h, ox: E - minX, oy: E - minY, mask, hard: !antialias };
+  let ox = E - minX, oy = E - minY;
+  // flip: vertical brushes turn upside down (grow downward); horizontal ones point left
+  if (flip && variant === 'vertical') {
+    for (let j = 0; j < h >> 1; j++) for (let i = 0; i < w; i++) {
+      const a = j * w + i, b = (h - 1 - j) * w + i; const t = mask[a]; mask[a] = mask[b]; mask[b] = t;
+    }
+    oy = h - 1 - oy;
+  } else if (flip && variant === 'horizontal') {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w >> 1; i++) {
+      const a = j * w + i, b = j * w + (w - 1 - i); const t = mask[a]; mask[a] = mask[b]; mask[b] = t;
+    }
+    ox = w - 1 - ox;
+  }
+  return { w, h, ox, oy, mask, hard: !antialias };
 }
 
 // Thumbnail preview of a brush (for the UI): returns a canvas
-export function brushPreview(shape, variant, size, px = 48, antialias = true) {
-  const st = makeStamp(shape, variant, size, 1234, 0, antialias);
+export function brushPreview(shape, variant, size, px = 48, antialias = true, flip = false) {
+  const st = makeStamp(shape, variant, size, 1234, 0, antialias, 100, flip);
   const c = document.createElement('canvas');
   c.width = px; c.height = px;
   const ctx = c.getContext('2d');

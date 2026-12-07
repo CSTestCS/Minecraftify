@@ -216,7 +216,7 @@ function renderToolOptions() {
   } else if (t.id === 'mat-brush') {
     host.append(optSeg([['reveal', 'Reveal'], ['hide', 'Hide']], () => opts.matMode, (v) => { opts.matMode = v; saveUi(); renderMatMode(); }));
     host.append(optSlider('Size', 'size', 1, 64, 1, '', S.brush, () => { onSettingChanged('brush'); syncBrushPanel(); }));
-    host.append(el('span', { class: 'muted' }, `${shapeName(S.brush.shape)} · ${S.brush.variant}  —  right-drag or Alt hides  ·  [ ] size`));
+    host.append(el('span', { class: 'muted' }, `${shapeName(S.brush.shape)} · ${S.brush.variant}${S.brush.flip && S.brush.variant !== 'radial' ? (S.brush.variant === 'vertical' ? ' (upside down)' : ' (mirrored)') : ''}  —  right-drag or Alt hides  ·  [ ] size`));
   } else if (t.id === 'pencil' || t.id === 'eraser' || t.id === 'line') {
     host.append(optSlider('Size', 'pencilSize', 1, 16));
     if (t.id !== 'eraser') host.append(el('span', { class: 'muted' }, 'Left: primary · Right: secondary'));
@@ -414,8 +414,8 @@ function renderBrushPanel() {
   const b = $('secBrush').querySelector('.body'); b.innerHTML = '';
   const grid = el('div', { class: 'brushGrid' });
   for (const sh of BRUSH_SHAPES) {
-    const key = sh.id + ':' + S.brush.variant + ':' + S.brush.antialias;
-    if (!previewCache.has(key)) previewCache.set(key, brushPreview(sh.id, S.brush.variant, 12, 48, S.brush.antialias));
+    const key = sh.id + ':' + S.brush.variant + ':' + S.brush.antialias + ':' + !!S.brush.flip;
+    if (!previewCache.has(key)) previewCache.set(key, brushPreview(sh.id, S.brush.variant, 12, 48, S.brush.antialias, !!S.brush.flip));
     const src = previewCache.get(key);
     const cv = makeCanvas(48, 48); cv.getContext('2d').drawImage(src, 0, 0);
     const it = el('div', { class: 'brushItem' + (S.brush.shape === sh.id ? ' on' : ''), title: sh.name }, cv);
@@ -431,6 +431,11 @@ function renderBrushPanel() {
     seg.append(bt);
   }
   b.append(sRow('Direction', seg));
+  if (S.brush.variant !== 'radial') {
+    const fl = checks('brush', 'Flip', [['flip', S.brush.variant === 'vertical' ? 'Upside down (grow downward)' : 'Mirror (point left)']]);
+    fl.querySelector('input').addEventListener('change', () => { renderBrushPanel(); renderToolOptions(); });
+    b.append(fl);
+  }
   b.append(slider('brush', 'size', 'Size', 1, 64, 1, 'px'));
   b.append(slider('brush', 'density', 'Density', 20, 250, 1, '%'));
   b.append(slider('brush', 'falloff', 'Falloff', 0, 100, 1, '%'));
@@ -478,12 +483,12 @@ let stampCache = null, previewStamp = null;
 function invalidateStamps() { stampCache = null; previewStamp = null; }
 function getStamp(seed) {
   const b = S.brush;
-  if (!b.jitter) { if (!stampCache) stampCache = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density); return stampCache; }
-  return makeStamp(b.shape, b.variant, b.size, seed, b.falloff, b.antialias, b.density);
+  if (!b.jitter) { if (!stampCache) stampCache = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density, b.flip); return stampCache; }
+  return makeStamp(b.shape, b.variant, b.size, seed, b.falloff, b.antialias, b.density, b.flip);
 }
 function getPreviewStamp() {
   const b = S.brush;
-  if (!previewStamp) previewStamp = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density);
+  if (!previewStamp) previewStamp = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density, b.flip);
   return previewStamp;
 }
 
