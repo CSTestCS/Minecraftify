@@ -20,17 +20,19 @@ A Windows desktop app for editing Minecraft textures with **selections and mater
      cracks, droplets, splatter, speckle, moss, leaves, scratches, vines, bark, roots, drips,
      crystals), each in vertical / horizontal / radial variants. Size *extends* the shape (longer
      blades, longer cracks, a larger scatter area) rather than scaling it up. Falloff,
-     anti-aliasing, spacing, flow, per-dab randomization.
+     anti-aliasing (off = crisp pixel-exact shapes with no partial pixels), spacing, flow,
+     per-dab randomization.
 5. **Paint** with the material brush (B). The material behaves as if it were already tiled over the
    whole canvas under a black mask, and the brush *reveals* it, clipped to the selection.
-   Right-drag or Alt-drag hides it again. While edits are pending, changing material settings
-   updates everything you have revealed so far.
+   Right-drag or Alt-drag hides it again. Painted pixels keep the look they were painted with, so
+   you can change the material or its settings between strokes and layer different looks; painting
+   over an area again applies the current settings there.
 6. **Confirm** (Enter) or **Discard** (Esc).
 
 Standard tools are also available: pencil, eraser, line, paint bucket, shade (darken/lighten),
 eyedropper, and pan/zoom.
 
-**3D preview**: Split (F3) or 3D (F2) view. Import a block/item `.json` model or a Java entity
+**3D preview**: Split (F3) or 3D (F2) view; drag the divider in split view to resize the two sides. Import a block/item `.json` model or a Java entity
 model `.java` (Blockbench exports in Mojang mappings, Yarn, or legacy MCP). The texture updates
 live. JSON models can be tiled 3×3 / 5×5 as a floor, wall or cube, with each copy treated as a
 16×16×16 block. If you don't import a model, a default cube is shown.

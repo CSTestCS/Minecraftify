@@ -34,6 +34,76 @@ export const BRUSH_VARIANTS = [
 ];
 
 // ---- drawing primitives -----------------------------------------------------
+// Hard (aliased) pen: rasterizes straight into a pixel grid. A pixel is set only when its centre
+// lies inside the shape (or for 1px strokes, when Bresenham steps through it) - partially
+// covered pixels are ignored, so shapes stay crisp pixel art instead of bloating.
+class HardPen {
+  constructor(D, E, horiz) { this.D = D; this.E = E; this.h = horiz; this.buf = new Uint8Array(D * D); }
+  t(x, y) { return this.h ? [-y, x] : [x, y]; }
+  set(i, j) { if (i >= 0 && j >= 0 && i < this.D && j < this.D) this.buf[j * this.D + i] = 1; }
+  px(x, y) { return [Math.floor(x + 0.5) + this.E, Math.floor(y + 0.5) + this.E]; }
+  seg(a, b, thick) {
+    let [x0, y0] = this.px(a[0], a[1]); const [x1, y1] = this.px(b[0], b[1]);
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (let g = 0; g < 4096; g++) {
+      this.set(x0, y0);
+      if (thick) { this.set(x0 + 1, y0); this.set(x0, y0 + 1); }
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+  line(pts, w = 1) {
+    const tp = pts.map((p) => this.t(p[0], p[1]));
+    if (tp.length === 1) { this.set(...this.px(tp[0][0], tp[0][1])); return; }
+    for (let i = 1; i < tp.length; i++) this.seg(tp[i - 1], tp[i], w >= 1.3);
+  }
+  // fill pixels whose centre satisfies inside(cx, cy) within the bbox; fall back to the nearest pixel
+  fillTest(x0, y0, x1, y1, inside, fx, fy) {
+    let any = false;
+    for (let j = Math.floor(y0 + this.E - 1); j <= Math.ceil(y1 + this.E + 1); j++)
+      for (let i = Math.floor(x0 + this.E - 1); i <= Math.ceil(x1 + this.E + 1); i++)
+        if (inside(i - this.E, j - this.E)) { this.set(i, j); any = true; }
+    if (!any) this.set(...this.px(fx, fy));
+  }
+  dot(x, y, r) {
+    const [a, b] = this.t(x, y);
+    r = Math.max(0.35, r);
+    const rt = r > 1 ? r - 0.3 : r; // trim so circles don't grow single-pixel nubs at the poles
+    this.fillTest(a - r, b - r, a + r, b + r, (cx, cy) => (cx - a) ** 2 + (cy - b) ** 2 <= rt * rt + 0.01, a, b);
+  }
+  ellipse(x, y, rx, ry, rot = 0) {
+    const [a, b] = this.t(x, y);
+    if (this.h) rot += Math.PI / 2;
+    rx = Math.max(0.35, rx > 1 ? rx - 0.3 : rx); ry = Math.max(0.35, ry > 1 ? ry - 0.3 : ry);
+    const c = Math.cos(rot), sn = Math.sin(rot), R = Math.max(rx, ry);
+    this.fillTest(a - R, b - R, a + R, b + R, (cx, cy) => {
+      const dx = cx - a, dy = cy - b;
+      const u = (dx * c + dy * sn) / rx, v = (-dx * sn + dy * c) / ry;
+      return u * u + v * v <= 1.0001;
+    }, a, b);
+  }
+  poly(pts) {
+    const tp = pts.map((p) => this.t(p[0], p[1]));
+    const xs = tp.map((p) => p[0]), ys = tp.map((p) => p[1]);
+    const inside = (cx, cy) => {
+      let c = false;
+      for (let i = 0, j = tp.length - 1; i < tp.length; j = i++) {
+        const [xi, yi] = tp[i], [xj, yj] = tp[j];
+        if ((yi > cy) !== (yj > cy) && cx < xi + (cy - yi) / (yj - yi) * (xj - xi)) c = !c;
+      }
+      return c;
+    };
+    const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    this.fillTest(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), inside, mx, my);
+    // long thin polygons (shards): keep a 1px spine so they never break apart
+    if (tp.length === 3) { const a = tp[0], b = tp[1], tip = tp[2]; this.seg([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tip, false); }
+  }
+  rect(x, y, w, h) { const pts = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; this.poly(pts); }
+}
+
 class Pen {
   constructor(ctx, horiz) { this.c = ctx; this.h = horiz; }
   t(x, y) { return this.h ? [-y, x] : [x, y]; }
@@ -327,30 +397,35 @@ export function makeStamp(shape, variant, size, seed, falloff, antialias) {
   const L = Math.max(1, size);
   const E = Math.ceil(L / 2 + 8);
   const D = E * 2 + 1;
-  if (!scratch) scratch = document.createElement('canvas');
-  scratch.width = D * SS; scratch.height = D * SS;
-  const ctx = scratch.getContext('2d', { willReadFrequently: true });
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, scratch.width, scratch.height);
-  ctx.setTransform(SS, 0, 0, SS, (E + 0.5) * SS, (E + 0.5) * SS);
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
   const rng = mulberry32(seed);
-  const P = new Pen(ctx, variant === 'horizontal');
-  (GEN[shape] || GEN.round)(P, L, rng, variant === 'radial');
-
-  const src = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
   const cov = new Float32Array(D * D);
+  if (antialias) {
+    if (!scratch) scratch = document.createElement('canvas');
+    scratch.width = D * SS; scratch.height = D * SS;
+    const ctx = scratch.getContext('2d', { willReadFrequently: true });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, scratch.width, scratch.height);
+    ctx.setTransform(SS, 0, 0, SS, (E + 0.5) * SS, (E + 0.5) * SS);
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
+    (GEN[shape] || GEN.round)(new Pen(ctx, variant === 'horizontal'), L, rng, variant === 'radial');
+    const src = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
+    for (let j = 0; j < D; j++) for (let i = 0; i < D; i++) {
+      let s = 0;
+      for (let sy = 0; sy < SS; sy++) {
+        const row = ((j * SS + sy) * scratch.width + i * SS) * 4 + 3;
+        for (let sx = 0; sx < SS; sx++) s += src[row + sx * 4];
+      }
+      cov[j * D + i] = s / (SS * SS * 255);
+    }
+  } else {
+    const P = new HardPen(D, E, variant === 'horizontal');
+    (GEN[shape] || GEN.round)(P, L, rng, variant === 'radial');
+    for (let k = 0; k < D * D; k++) cov[k] = P.buf[k];
+  }
   let minX = D, minY = D, maxX = -1, maxY = -1;
   for (let j = 0; j < D; j++) for (let i = 0; i < D; i++) {
-    let s = 0;
-    for (let sy = 0; sy < SS; sy++) {
-      const row = ((j * SS + sy) * scratch.width + i * SS) * 4 + 3;
-      for (let sx = 0; sx < SS; sx++) s += src[row + sx * 4];
-    }
-    let v = s / (SS * SS * 255);
-    if (!antialias) v = v >= 0.3 ? 1 : 0;
+    const v = cov[j * D + i];
     if (v > 0.004) {
-      cov[j * D + i] = v;
       if (i < minX) minX = i; if (j < minY) minY = j; if (i > maxX) maxX = i; if (j > maxY) maxY = j;
     }
   }
@@ -378,8 +453,8 @@ export function makeStamp(shape, variant, size, seed, falloff, antialias) {
 }
 
 // Thumbnail preview of a brush (for the UI): returns a canvas
-export function brushPreview(shape, variant, size, px = 48) {
-  const st = makeStamp(shape, variant, size, 1234, 0, true);
+export function brushPreview(shape, variant, size, px = 48, antialias = true) {
+  const st = makeStamp(shape, variant, size, 1234, 0, antialias);
   const c = document.createElement('canvas');
   c.width = px; c.height = px;
   const ctx = c.getContext('2d');

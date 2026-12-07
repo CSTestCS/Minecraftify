@@ -414,8 +414,8 @@ function renderBrushPanel() {
   const b = $('secBrush').querySelector('.body'); b.innerHTML = '';
   const grid = el('div', { class: 'brushGrid' });
   for (const sh of BRUSH_SHAPES) {
-    const key = sh.id + ':' + S.brush.variant;
-    if (!previewCache.has(key)) previewCache.set(key, brushPreview(sh.id, S.brush.variant, 12, 48));
+    const key = sh.id + ':' + S.brush.variant + ':' + S.brush.antialias;
+    if (!previewCache.has(key)) previewCache.set(key, brushPreview(sh.id, S.brush.variant, 12, 48, S.brush.antialias));
     const src = previewCache.get(key);
     const cv = makeCanvas(48, 48); cv.getContext('2d').drawImage(src, 0, 0);
     const it = el('div', { class: 'brushItem' + (S.brush.shape === sh.id ? ' on' : ''), title: sh.name }, cv);
@@ -433,7 +433,9 @@ function renderBrushPanel() {
   b.append(sRow('Direction', seg));
   b.append(slider('brush', 'size', 'Size', 1, 64, 1, 'px'));
   b.append(slider('brush', 'falloff', 'Falloff', 0, 100, 1, '%'));
-  b.append(checks('brush', 'Edges', [['antialias', 'Anti-aliasing']]));
+  const aa = checks('brush', 'Edges', [['antialias', 'Anti-aliasing']]);
+  aa.querySelector('input').addEventListener('change', () => renderBrushPanel());
+  b.append(aa);
   b.append(slider('brush', 'spacing', 'Spacing', 5, 300, 1, '%'));
   b.append(slider('brush', 'flow', 'Flow', 1, 100, 1, '%'));
   b.append(checks('brush', 'Stamps', [['jitter', 'Randomize each dab']]));
@@ -560,11 +562,35 @@ function setViewMode(m) {
   ui.viewMode = m; saveUi();
   const v = $('views');
   v.className = 'mode-' + m;
+  applySplit();
   [...$('viewMode').children].forEach((b) => b.classList.toggle('on', b.dataset.v === m));
   modelView.setVisible(m !== 'canvas');
   requestAnimationFrame(() => { view.onResize(); modelView.resize(); if (m !== '3d') view.fit(); });
 }
 [...$('viewMode').children].forEach((b) => b.onclick = () => setViewMode(b.dataset.v));
+
+// split view divider: drag to give either side more room (ratio remembered)
+function applySplit() {
+  const r = Math.min(0.85, Math.max(0.15, ui.splitRatio || 0.5));
+  $('canvasWrap').style.width = ui.viewMode === 'split' ? (r * 100) + '%' : '';
+}
+$('splitter').addEventListener('pointerdown', (e) => {
+  const sp = $('splitter');
+  sp.setPointerCapture(e.pointerId);
+  sp.classList.add('drag');
+  const rect = $('views').getBoundingClientRect();
+  const move = (ev) => {
+    ui.splitRatio = Math.min(0.85, Math.max(0.15, (ev.clientX - rect.left) / rect.width));
+    applySplit(); view.onResize(); modelView.resize();
+  };
+  const up = () => {
+    sp.classList.remove('drag');
+    sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up);
+    saveUi(); view.fit();
+  };
+  sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up);
+});
+$('splitter').addEventListener('dblclick', () => { ui.splitRatio = 0.5; applySplit(); saveUi(); view.onResize(); modelView.resize(); view.fit(); });
 
 // ------------------------------------------------------------------ 3D model toolbar
 function renderModelToolbar() {
@@ -685,7 +711,7 @@ function projectJSON() {
     app: 'Minecraftify', version: 1, name: docName, W: ed.W, H: ed.H,
     image: bytesToB64(new Uint8Array(ed.image.buffer.slice(0))),
     selection: ed.selection ? bytesToB64(ed.selection) : null,
-    session: s ? { work: bytesToB64(new Uint8Array(s.work.buffer.slice(0))), reveal: bytesToB64(new Uint8Array(s.reveal.buffer.slice(0))), matId: s.matId } : null,
+    session: s ? { work: bytesToB64(new Uint8Array(s.work.buffer.slice(0))), reveal: bytesToB64(new Uint8Array(s.reveal.buffer.slice(0))), mat: bytesToB64(new Uint8Array(s.mat.buffer.slice(0))), matId: s.matId } : null,
     material: currentMaterial ? currentMaterial.id : null,
     materialSettings: deepClone(S),
     model: { text: modelView.modelText, kind: modelView.modelKind, name: modelView.modelName, texKey: modelView.texKey, tile: modelView.tile },
@@ -722,6 +748,7 @@ async function openProject() {
       ed.session = {
         work: new Uint8ClampedArray(b64ToBytes(j.session.work).buffer),
         reveal: new Float32Array(b64ToBytes(j.session.reveal).buffer),
+        mat: j.session.mat ? new Uint8ClampedArray(b64ToBytes(j.session.mat).buffer) : new Uint8ClampedArray(ed.plane || new Uint8ClampedArray(j.W * j.H * 4)),
         matId: j.session.matId
       };
     }

@@ -1,12 +1,13 @@
 // Document + editing session model.
 //
 // committed image ──► session.work (raster edits, masked by selection)
-//                    + material plane revealed through session.reveal (0..1)
+//                    + session.mat revealed through session.reveal (0..1)
 //                    = composite (what you see / export)
 //
-// The material plane is the material tiled over the whole canvas; painting with the material
-// brush only raises the reveal map, uncovering it. Adjusting material settings re-renders the
-// plane, so everything already revealed updates live until the edits are confirmed.
+// The material plane is the current material (with its current settings) tiled over the whole
+// canvas. Painting with the material brush raises the reveal map and, where it does, captures the
+// plane's colour into session.mat. Changing the material or its settings afterwards only changes
+// the plane, so what has already been painted is left alone.
 import { bayer } from './brushes.js';
 import * as Sel from './selection.js';
 import { clamp } from './util.js';
@@ -47,7 +48,7 @@ export class Editor {
       W: this.W, H: this.H,
       image: this.image.slice(),
       selection: this.selection ? this.selection.slice() : null,
-      session: this.session ? { work: this.session.work.slice(), reveal: this.session.reveal.slice(), matId: this.session.matId } : null
+      session: this.session ? { work: this.session.work.slice(), reveal: this.session.reveal.slice(), mat: this.session.mat.slice(), matId: this.session.matId } : null
     };
   }
   restore(s) {
@@ -55,7 +56,7 @@ export class Editor {
     this.W = s.W; this.H = s.H;
     this.image = s.image.slice();
     this.selection = s.selection ? s.selection.slice() : null;
-    this.session = s.session ? { work: s.session.work.slice(), reveal: s.session.reveal.slice(), matId: s.session.matId } : null;
+    this.session = s.session ? { work: s.session.work.slice(), reveal: s.session.reveal.slice(), mat: s.session.mat.slice(), matId: s.session.matId } : null;
     if (sizeChanged) { this.composite = new Uint8ClampedArray(this.W * this.H * 4); this.emit('document'); }
     this.emit('selection');
     this.emit('session');
@@ -102,6 +103,7 @@ export class Editor {
       this.session = {
         work: this.image.slice(),
         reveal: new Float32Array(this.W * this.H),
+        mat: new Uint8ClampedArray(this.W * this.H * 4),
         matId: matId || null
       };
       this.emit('session');
@@ -117,21 +119,16 @@ export class Editor {
   /** Burn the currently revealed material into session.work and clear the reveal map. */
   bakeMaterial() {
     const s = this.session;
-    if (!s || !this.plane || !this.revealHasContent()) { if (s) s.reveal.fill(0); return; }
+    if (!s || !this.revealHasContent()) { if (s) s.reveal.fill(0); return; }
     this.compositeInto(s.work, 0, 0, this.W, this.H, s.work);
     s.reveal.fill(0);
   }
   /** Called when the active material or its settings change. */
   setPlane(plane, matId) {
-    const s = this.session;
-    if (s && s.matId && matId !== s.matId && this.plane && this.revealHasContent()) {
-      // switching to another material: keep what was revealed of the old one
-      this.bakeMaterial();
-    }
-    if (s) s.matId = matId;
+    // Only affects future painting; already revealed pixels keep their captured colour.
+    if (this.session) this.session.matId = matId;
     this.plane = plane;
     this.planeMatId = matId;
-    if (s) this.recomposite();
   }
 
   confirm() {
@@ -158,7 +155,7 @@ export class Editor {
   compositeInto(dst, x0, y0, x1, y1, work) {
     const W = this.W;
     const s = this.session;
-    const plane = this.plane;
+    const plane = s ? s.mat : null;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       const p = y * W + x, i = p * 4;
       let r = work[i], g = work[i + 1], b = work[i + 2], a = work[i + 3] / 255;
@@ -196,7 +193,9 @@ export class Editor {
    * Returns dirty rect.
    */
   materialDab(stamp, cx, cy, mode, flow, wrap) {
+    if (!this.plane) return null;
     const s = this.ensureSession(this.planeMatId);
+    const plane = this.plane, mat = s.mat;
     const W = this.W, H = this.H;
     const bx = Math.floor(cx) - stamp.ox, by = Math.floor(cy) - stamp.oy;
     let rect = { x0: W, y0: H, x1: 0, y1: 0 };
@@ -212,7 +211,16 @@ export class Editor {
       if (sm <= 0 || v <= 0) continue;
       const k = v * flow * sm;
       const r = s.reveal[p];
-      s.reveal[p] = mode === 'hide' ? r * (1 - k) : r + (1 - r) * k;
+      if (mode === 'hide') s.reveal[p] = r * (1 - k);
+      else {
+        const nr = r + (1 - r) * k;
+        // blend this pixel toward the current material colour: fully where nothing was revealed
+        // yet, and by the dab strength where earlier paint is being painted over
+        const f = Math.max(k, nr > 0 ? (nr - r) / nr : 0);
+        const i = p * 4;
+        for (let c = 0; c < 4; c++) mat[i + c] += (plane[i + c] - mat[i + c]) * f;
+        s.reveal[p] = nr;
+      }
       if (X < rect.x0) rect.x0 = X; if (Y < rect.y0) rect.y0 = Y;
       if (X + 1 > rect.x1) rect.x1 = X + 1; if (Y + 1 > rect.y1) rect.y1 = Y + 1;
     }
@@ -220,8 +228,12 @@ export class Editor {
     return rect;
   }
   materialFill(value) {
+    if (value > 0 && !this.plane) return;
     const s = this.ensureSession(this.planeMatId);
-    for (let p = 0; p < s.reveal.length; p++) if (this.selIn(p) > 0) s.reveal[p] = value;
+    for (let p = 0; p < s.reveal.length; p++) if (this.selIn(p) > 0) {
+      s.reveal[p] = value;
+      if (value > 0) { const i = p * 4; for (let c = 0; c < 4; c++) s.mat[i + c] = this.plane[i + c]; }
+    }
     this.recomposite();
   }
 

@@ -178,6 +178,9 @@ export function processMaterial(mat, settings, ctx) {
   const c = settings.color;
   const st = clamp(c.strength / 100, 0, 1);
   const [lo, hi] = lumRange(data);
+  let meanL = 0, nOpaque = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i + 3] >= 16) { meanL += luma(data[i], data[i + 1], data[i + 2]); nOpaque++; }
+  meanL = nOpaque ? meanL / nOpaque : 0.5;
 
   let pal = null;
   if (c.mode === 'palette') {
@@ -204,7 +207,12 @@ export function processMaterial(mat, settings, ctx) {
         break;
       }
       case 'colorize': {
-        [nr, ng, nb] = hslToRgb(tintHsl[0], tintHsl[1], clamp(L * (0.5 + tintHsl[2]) , 0, 1));
+        // Keep the texture's light/dark detail: centre its (normalised) luminance on the tint's
+        // lightness, and keep a bit of each pixel's own saturation variation.
+        const [, ps] = rgbToHsl(r, g, b);
+        // keep the original light/dark contrast, centred on the tint colour's lightness
+        const l = clamp(tintHsl[2] + (L - meanL) * 1.25, 0.03, 0.97);
+        [nr, ng, nb] = hslToRgb(tintHsl[0], clamp(tintHsl[1] * (0.85 + ps * 0.3), 0, 1), l);
         break;
       }
       case 'gradient':
