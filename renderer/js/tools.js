@@ -78,9 +78,9 @@ export class ToolController {
     return false;
   }
 
-  down(e) {
-    const p = this.pos(e);
-    this.view.canvas.setPointerCapture(e.pointerId);
+  // p (optional): a position already in image space, e.g. picked on the 3D model.
+  down(e, p) {
+    if (!p) { p = this.pos(e); this.view.canvas.setPointerCapture(e.pointerId); }
     if (e.button === 1 || this.tool === 'pan' || this.spaceDown) {
       this.drag = { kind: 'pan', sx: p.sx, sy: p.sy, px: this.view.panX, py: this.view.panY };
       this.view.canvas.style.cursor = 'grabbing';
@@ -151,8 +151,8 @@ export class ToolController {
     }
   }
 
-  move(e) {
-    const p = this.pos(e);
+  move(e, p) {
+    if (!p) p = this.pos(e);
     this.hover = p;
     this.app.status({ pos: [p.px, p.py] });
     const d = this.drag;
@@ -168,6 +168,13 @@ export class ToolController {
         d.bx = d.ax + Math.sign(d.bx - d.ax || 1) * s; d.by = d.ay + Math.sign(d.by - d.ay || 1) * s;
       }
     } else if (d.kind === 'sel-lasso') d.pts.push([p.x, p.y]);
+    else if (p.jump && (d.kind === 'sel-brush' || d.kind === 'mat-brush' || d.kind === 'pencil' || d.kind === 'eraser' || d.kind === 'shade')) {
+      // the stroke crossed a UV seam on the 3D model: restart it here instead of drawing a line
+      // across unrelated parts of the texture
+      if (d.kind === 'sel-brush') { d.last = [p.x, p.y]; this.paintSel(p.x, p.y); }
+      else if (d.kind === 'mat-brush') { d.last = [p.x, p.y]; d.carry = 0; this.matDab(p.x, p.y, d.hide); }
+      else { d.last = [p.px, p.py]; this.rasterAt(p.px, p.py); }
+    }
     else if (d.kind === 'sel-brush') {
       const [lx, ly] = d.last;
       const n = Math.max(1, Math.ceil(Math.hypot(p.x - lx, p.y - ly)));

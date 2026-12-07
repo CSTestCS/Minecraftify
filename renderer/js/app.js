@@ -62,7 +62,7 @@ const el = (tag, attrs = {}, ...kids) => {
 // ------------------------------------------------------------------ state
 const settingsStore = await api.getSettings();
 const ui = Object.assign({
-  tool: 'mat-brush', material: 'builtin:stone', viewMode: 'canvas', tileView: false, grid: true,
+  tool: 'mat-brush', material: 'builtin:stone', paintOnModel: true, viewMode: 'canvas', tileView: false, grid: true,
   tint: { enabled: false, color: '#000000', opacity: 55 }, collapsed: {}, tilePrevSource: 'auto'
 }, settingsStore.ui || {});
 const matSettingsAll = settingsStore.materialSettings || {};
@@ -621,6 +621,61 @@ $('btnFitModel').onclick = () => modelView.fitCamera();
 $('btnResetModel').onclick = () => { modelView.resetModel(); ed.markDirty(); };
 $('btnImportModel').onclick = () => cmd('import-model');
 
+// ---- use the tools directly on the 3D model ----------------------------------------------
+// The hit point's texture UV is converted to a texture pixel and fed to the same tool code the
+// 2D canvas uses, so every tool (material brush, pencil, fill, selections, eyedropper…) works.
+$('paintOnModel').checked = ui.paintOnModel;
+$('paintOnModel').onchange = (e) => { ui.paintOnModel = e.target.checked; saveUi(); if (!ui.paintOnModel) { modelView.setCursor(null); tools.hover = null; view.request(); } };
+const modelHost = $('modelHost');
+let modelStroke = null;
+function modelPos(e) {
+  const h = modelView.pick(e.clientX, e.clientY);
+  if (!h) return null;
+  const fx = ((h.u % 1) + 1) % 1, fy = ((h.v % 1) + 1) % 1; // UVs outside 0..1 repeat
+  const x = Math.min(ed.W - 1e-3, fx * ed.W), y = Math.min(ed.H - 1e-3, fy * ed.H);
+  const [sx, sy] = view.imageToScreen(x, y);
+  return { sx, sy, x, y, px: Math.floor(x), py: Math.floor(y), key: h.key };
+}
+const modelToolActive = () => ui.paintOnModel && tools.tool !== 'pan' && !tools.spaceDown;
+modelHost.addEventListener('pointerdown', (e) => {
+  if (!modelToolActive() || e.button === 1) return;
+  const p = modelPos(e);
+  if (!p) return; // empty space: let the orbit controls have it
+  e.stopPropagation(); e.preventDefault();
+  modelHost.setPointerCapture(e.pointerId);
+  modelStroke = { key: p.key, last: p, lost: false };
+  tools.down(e, p);
+  view.request();
+}, true);
+modelHost.addEventListener('pointermove', (e) => {
+  if (modelStroke) {
+    e.stopPropagation();
+    const p = modelPos(e);
+    if (!p) { modelStroke.lost = true; return; }
+    // crossing onto another face whose UVs aren't adjacent = restart the stroke there
+    p.jump = modelStroke.lost || (p.key !== modelStroke.key && Math.hypot(p.x - modelStroke.last.x, p.y - modelStroke.last.y) > 2.5);
+    modelStroke.lost = false; modelStroke.key = p.key; modelStroke.last = p;
+    tools.move(e, p);
+    status({ pos: [p.px, p.py] });
+    return;
+  }
+  if (!modelToolActive() || e.buttons) { if (!ui.paintOnModel) return; modelView.setCursor(null); return; }
+  const p = modelPos(e);
+  tools.hover = p; // also shows the brush footprint on the 2D canvas in split view
+  status({ pos: p ? [p.px, p.py] : null });
+  view.request();
+}, true);
+const endModelStroke = (e) => {
+  if (!modelStroke) return;
+  e.stopPropagation();
+  modelStroke = null;
+  tools.up(e);
+};
+modelHost.addEventListener('pointerup', endModelStroke, true);
+modelHost.addEventListener('pointercancel', endModelStroke, true);
+modelHost.addEventListener('pointerleave', () => { if (!modelStroke) { modelView.setCursor(null); tools.hover = null; view.request(); } });
+modelHost.addEventListener('contextmenu', (e) => e.preventDefault());
+
 // ------------------------------------------------------------------ dialogs
 function modal(title, body, buttons) {
   return new Promise((resolve) => {
@@ -688,7 +743,8 @@ function helpDialog() {
     ['P E U G D I', 'Pencil, eraser, line, bucket, shade, eyedropper'], ['H, Space-drag, middle mouse', 'Pan'], ['Wheel', 'Zoom'],
     ['X', 'Swap primary / secondary color'], ['T', 'Toggle focus tint outside selection'],
     ['Ctrl+A / D / I', 'Select all / deselect / invert'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['Ctrl+S / Ctrl+E', 'Save project / export PNG'],
-    ['F1 / F2 / F3', 'Canvas / 3D / split view'], ['Ctrl+T', 'Tile view (paint wraps seamlessly)']
+    ['F1 / F2 / F3', 'Canvas / 3D / split view'],
+    ['3D view', 'With "Paint on model" on, every tool works on the model surface; drag empty space (or hold Space) to orbit'], ['Ctrl+T', 'Tile view (paint wraps seamlessly)']
   ];
   const t = el('table');
   for (const [k, d] of rows) t.append(el('tr', {}, el('td', {}, k), el('td', {}, d)));

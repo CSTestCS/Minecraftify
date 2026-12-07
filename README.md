@@ -35,7 +35,10 @@ eyedropper, and pan/zoom.
 
 **3D preview**: Split (F3) or 3D (F2) view; drag the divider in split view to resize the two sides. Import a block/item `.json` model or a Java entity
 model `.java` (Blockbench exports in Mojang mappings, Yarn, or legacy MCP). The texture updates
-live. JSON models can be tiled 3×3 / 5×5 as a floor, wall or cube, with each copy treated as a
+live. With **Paint on model** (on by default) every tool also works directly on the model surface:
+material brush, pencil, eraser, line, bucket, shade, eyedropper and the selection tools. Drag empty
+space (or hold Space) to orbit. Strokes restart cleanly where they cross onto an unrelated part of
+the texture. JSON models can be tiled 3×3 / 5×5 as a floor, wall or cube, with each copy treated as a
 16×16×16 block. If you don't import a model, a default cube is shown.
 
 **Tiling**: *Tile view* (Ctrl+T) draws the texture tiled around itself, and painting wraps across

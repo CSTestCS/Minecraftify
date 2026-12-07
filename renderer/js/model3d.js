@@ -174,5 +174,36 @@ export class ModelView {
     this.request();
   }
 
+  /**
+   * Raycast the screen point onto the textured parts of the model.
+   * Returns { u, v, key } with u, v in 0..1 image space (v down), or null.
+   * key identifies the face (mesh + quad) so callers can detect jumps across UV seams.
+   */
+  pick(clientX, clientY) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster = this.raycaster || new THREE.Raycaster();
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObject(this.root, true);
+    const hit = hits.find((h) => h.object.isMesh);
+    if (!hit || hit.object.material !== this.mat || !hit.uv) { this.setCursor(null); return null; }
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    this.setCursor(hit.point, n);
+    return { u: hit.uv.x, v: 1 - hit.uv.y, key: hit.object.id + ':' + Math.floor(hit.faceIndex / 2) };
+  }
+  setCursor(point, normal) {
+    if (!this.cursor) {
+      this.cursor = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.75, 20), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+      this.cursor.renderOrder = 10;
+      this.scene.add(this.cursor);
+    }
+    this.cursor.visible = !!point;
+    if (point) {
+      this.cursor.position.copy(point).addScaledVector(normal, 0.02);
+      this.cursor.lookAt(point.clone().add(normal));
+    }
+    this.request();
+  }
+
   textureKeys() { return this.parsed && this.parsed.kind === 'json' ? this.parsed.textures : []; }
 }
