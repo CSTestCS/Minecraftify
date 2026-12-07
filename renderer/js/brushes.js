@@ -130,6 +130,47 @@ class Pen {
 
 const rr = (rng, a, b) => a + rng() * (b - a);
 const ang = (rng) => rng() * Math.PI * 2;
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// Strongly varied element length: mostly short-to-medium, sometimes full length.
+// `vigor` is a per-dab multiplier so consecutive dabs differ as well.
+function vlen(rng, L, vigor, min = 1.5) {
+  const t = rng();
+  const f = t < 0.15 ? rr(rng, 0.85, 1) : 0.18 + 0.72 * Math.pow(rng(), 1.15);
+  return Math.max(min, L * f * vigor);
+}
+// 1D positions with a minimum gap, so neighbouring strands never merge into a blob.
+function spread1D(rng, n, width, gap) {
+  const out = [];
+  for (let tries = 0; out.length < n && tries < n * 40; tries++) {
+    const x = rr(rng, -width / 2, width / 2);
+    if (out.every((o) => Math.abs(o - x) >= gap)) out.push(x);
+  }
+  return out;
+}
+// 2D Poisson-ish sampling inside the footprint (column for vertical, disc for radial).
+function spread2D(rng, n, sample, gap) {
+  const out = [];
+  for (let tries = 0; out.length < n && tries < n * 40; tries++) {
+    const p = sample();
+    if (out.every((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) >= gap)) out.push(p);
+  }
+  return out;
+}
+function footSampler(rng, L, radial, width) {
+  if (radial) return () => { const a = ang(rng), r = Math.sqrt(rng()) * L / 2; return [Math.cos(a) * r, Math.sin(a) * r]; };
+  return () => [rr(rng, -width / 2, width / 2), rr(rng, -L / 2, L / 2)];
+}
+const footArea = (L, radial, width) => (radial ? Math.PI * (L / 2) ** 2 : width * L);
+// angles around a circle with a minimum separation
+function spreadAngles(rng, n, minSep) {
+  const out = [];
+  for (let tries = 0; out.length < n && tries < n * 40; tries++) {
+    const a = ang(rng);
+    if (out.every((o) => { const d = Math.abs(((a - o + Math.PI * 3) % (Math.PI * 2)) - Math.PI); return d >= minSep; })) out.push(a);
+  }
+  return out;
+}
 
 // curve from (x,y) heading dir (radians, 0 = up) with bend; returns points
 function strand(x, y, dir, len, bend, step = 0.75, wave = 0, wavelen = 6, phase = 0) {
@@ -138,32 +179,28 @@ function strand(x, y, dir, len, bend, step = 0.75, wave = 0, wavelen = 6, phase 
   const n = Math.max(2, Math.ceil(len / step));
   for (let i = 1; i <= n; i++) {
     const t = i / n;
-    const a = dir + bend * t + (wave ? Math.sin(t * len / wavelen * Math.PI * 2 + phase) * wave : 0);
+    const a = dir + bend * t * t + (wave ? Math.sin(t * len / wavelen * Math.PI * 2 + phase) * wave : 0);
     px += Math.sin(a) * (len / n); py -= Math.cos(a) * (len / n);
     pts.push([px, py]);
   }
   return pts;
 }
-// random points inside the brush footprint (column for vertical, disc for radial)
-function scatterPoint(rng, L, radial, width) {
-  if (radial) { const a = ang(rng), r = Math.sqrt(rng()) * L / 2; return [Math.cos(a) * r, Math.sin(a) * r]; }
-  return [rr(rng, -width / 2, width / 2), rr(rng, -L / 2, L / 2)];
-}
 function rock(P, rng, cx, cy, r) {
+  if (r < 0.9) { P.dot(cx, cy, Math.max(0.5, r)); return; }
   const n = 6 + Math.floor(rng() * 3), pts = [];
-  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; const rad = r * rr(rng, 0.7, 1.15); pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]); }
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; const rad = r * rr(rng, 0.75, 1.15); pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]); }
   P.poly(pts);
 }
 function crackWalk(P, rng, x, y, dir, len, depth) {
   const pts = [[x, y]];
   let a = dir, travelled = 0;
   while (travelled < len) {
-    const st = rr(rng, 1, 2);
-    a += rr(rng, -0.6, 0.6); a = dir + clamp(a - dir, -0.9, 0.9);
+    const st = rr(rng, 1, 2.2);
+    a += rr(rng, -0.7, 0.7); a = dir + clampN(a - dir, -0.9, 0.9);
     x += Math.sin(a) * st; y -= Math.cos(a) * st; travelled += st;
     pts.push([x, y]);
-    if (depth < 2 && rng() < 0.18 && len - travelled > 2) {
-      crackWalk(P, rng, x, y, a + (rng() < 0.5 ? -1 : 1) * rr(rng, 0.5, 1.1), (len - travelled) * rr(rng, 0.3, 0.6), depth + 1);
+    if (depth < 2 && rng() < 0.2 && len - travelled > 2) {
+      crackWalk(P, rng, x, y, a + (rng() < 0.5 ? -1 : 1) * rr(rng, 0.6, 1.2), (len - travelled) * rr(rng, 0.2, 0.6), depth + 1);
     }
   }
   P.line(pts, 1);
@@ -176,13 +213,15 @@ function rootTree(P, rng, x, y, dir, len, depth) {
     a += rr(rng, -0.35, 0.35);
     x += Math.sin(a) * len / segs; y -= Math.cos(a) * len / segs;
     pts.push([x, y]);
-    if (depth < 3 && i > 0 && rng() < 0.3) rootTree(P, rng, x, y, a + (rng() < 0.5 ? -1 : 1) * rr(rng, 0.4, 0.9), len * (1 - i / segs) * rr(rng, 0.5, 0.8), depth + 1);
+    if (depth < 3 && i > 0 && rng() < 0.3) rootTree(P, rng, x, y, a + (rng() < 0.5 ? -1 : 1) * rr(rng, 0.5, 1), len * (1 - i / segs) * rr(rng, 0.3, 0.8), depth + 1);
   }
-  P.line(pts, depth === 0 && len > 10 ? 1.4 : 1);
+  P.line(pts, depth === 0 && len > 14 ? 1.4 : 1);
 }
 
-// Each generator: (P, L, rng, radial)
+// Each generator: (P, L, rng, radial, d) — d = density multiplier (1 = default).
 // Vertical frame: elements occupy y in [-L/2, L/2], "growth" is upward (-y).
+// Rules: strand thickness stays 1px; size only extends lengths / scatter area; elements keep a
+// gap of at least ~1px so small sizes stay readable instead of merging into blobs.
 const GEN = {
   round(P, L, rng, radial) {
     if (radial) P.dot(0, 0, L / 2); else P.ellipse(0, 0, Math.max(0.5, L / 4), L / 2);
@@ -190,192 +229,218 @@ const GEN = {
   square(P, L, rng, radial) {
     if (radial) P.rect(-L / 2, -L / 2, L, L); else { const w = Math.max(1, Math.round(L / 2)); P.rect(-w / 2, -L / 2, w, L); }
   },
-  grass(P, L, rng, radial) {
-    const n = radial ? 9 : 6;
-    for (let i = 0; i < n; i++) {
-      if (radial) {
-        const a = ang(rng), len = L / 2 * rr(rng, 0.5, 1);
-        P.line(strand(Math.sin(a) * 0.5, -Math.cos(a) * 0.5, a, len, rr(rng, -0.5, 0.5)), 1);
-      } else {
-        const len = L * rr(rng, 0.55, 1);
-        P.line(strand(rr(rng, -3, 3), L / 2, rr(rng, -0.25, 0.25), len, rr(rng, -0.6, 0.6)), 1);
+  grass(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.6, 1);
+    if (radial) {
+      const n = Math.max(3, Math.round(7 * d));
+      const r0 = Math.min(1.5, L * 0.15);
+      for (const a of spreadAngles(rng, n, 0.55)) {
+        P.line(strand(Math.sin(a) * r0, -Math.cos(a) * r0, a, vlen(rng, L / 2, vigor), rr(rng, -0.6, 0.6)), 1);
       }
+      return;
+    }
+    const n = Math.max(2, Math.round(4 * d));
+    for (const x of spread1D(rng, n, 9, 2)) {
+      const len = vlen(rng, L, vigor);
+      P.line(strand(x, L / 2, rr(rng, -0.2, 0.2), len, rr(rng, -0.7, 0.7) * Math.min(1, len / 6)), 1);
     }
   },
-  fur(P, L, rng, radial) {
-    const n = radial ? 22 : 16;
-    const lean = rr(rng, -0.3, 0.3);
-    for (let i = 0; i < n; i++) {
-      if (radial) {
-        const a = ang(rng), r0 = rr(rng, 0, 1.5);
-        P.line(strand(Math.sin(a) * r0, -Math.cos(a) * r0, a + rr(rng, -0.2, 0.2), L / 2 * rr(rng, 0.4, 1), rr(rng, -0.3, 0.3)), 1);
-      } else {
-        P.line(strand(rr(rng, -3, 3), L / 2 - rr(rng, 0, L * 0.3), lean + rr(rng, -0.15, 0.15), L * rr(rng, 0.3, 0.7), rr(rng, -0.3, 0.3)), 1);
+  fur(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.65, 1);
+    const lean = rr(rng, -0.35, 0.35);
+    if (radial) {
+      const n = Math.max(4, Math.round(10 * d));
+      for (const a of spreadAngles(rng, n, 0.4)) {
+        const r0 = rr(rng, 0.5, 2);
+        P.line(strand(Math.sin(a) * r0, -Math.cos(a) * r0, a + rr(rng, -0.2, 0.2), vlen(rng, L / 2, vigor), rr(rng, -0.4, 0.4)), 1);
       }
+      return;
+    }
+    const n = Math.max(3, Math.round(8 * d));
+    const pts = spread2D(rng, n, () => [rr(rng, -4.5, 4.5), L / 2 - rr(rng, 0, Math.min(L * 0.5, 5))], 1.9);
+    for (const [x, y] of pts) P.line(strand(x, y, lean + rr(rng, -0.15, 0.15), vlen(rng, L * 0.75, vigor), rr(rng, -0.35, 0.35)), 1);
+  },
+  hair(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.7, 1);
+    if (radial) {
+      for (const a of spreadAngles(rng, Math.max(2, Math.round(5 * d)), 0.7)) P.line(strand(0, 0, a, vlen(rng, L / 2, vigor, 2), 0, 0.5, 0.35, rr(rng, 4, 7), rng() * 6), 1);
+      return;
+    }
+    for (const x of spread1D(rng, Math.max(2, Math.round(3 * d)), 7, 2.2)) {
+      const len = Math.max(2, L * rr(rng, 0.45, 1) * vigor);
+      P.line(strand(x, L / 2, rr(rng, -0.1, 0.1), len, 0, 0.5, 0.3, rr(rng, 4, 8), rng() * 6), 1);
     }
   },
-  hair(P, L, rng, radial) {
-    const n = radial ? 6 : 4;
-    for (let i = 0; i < n; i++) {
-      const ph = rng() * 6;
-      if (radial) { const a = ang(rng); P.line(strand(0, 0, a, L / 2 * rr(rng, 0.8, 1), 0, 0.5, 0.35, 5, ph), 1); }
-      else P.line(strand(rr(rng, -2, 2), L / 2, 0, L * rr(rng, 0.85, 1), 0, 0.5, 0.3, 6, ph), 1);
-    }
-  },
-  stone(P, L, rng, radial) {
-    const n = radial ? Math.max(1, Math.round((L * L) / 14)) : Math.max(1, Math.round(L / 3));
-    for (let i = 0; i < Math.min(n, 120); i++) {
-      const [x, y] = scatterPoint(rng, Math.max(L - 2, 1), radial, 3);
-      rock(P, rng, x, y, rr(rng, 1.1, 1.9));
+  stone(P, L, rng, radial, d) {
+    const r = clampN(L / 7, 0.5, 1.9);
+    const W = Math.max(4, r * 4);
+    const n = Math.max(1, Math.round(footArea(L, radial, W) / ((2 * r + 1.5) ** 2) * 1.2 * d));
+    for (const [x, y] of spread2D(rng, Math.min(n, 150), footSampler(rng, Math.max(L - 2 * r, 1), radial, W), 2 * r + 1.2)) {
+      rock(P, rng, x, y, r * rr(rng, 0.75, 1.15));
     }
   },
   cobble(P, L, rng, radial) {
-    const cell = 4;
+    const cell = clampN(L / 3, 2.5, 4.5);
     const half = L / 2;
     for (let gy = -half; gy < half; gy += cell) {
       for (let gx = radial ? -half : -cell; gx < (radial ? half : cell); gx += cell) {
-        const ox = (Math.floor((gy + half) / cell) % 2) * 2;
+        const ox = (Math.floor((gy + half) / cell) % 2) * cell / 2;
         const x = gx + ox + cell / 2, y = gy + cell / 2;
         if (radial && x * x + y * y > half * half) continue;
-        rock(P, rng, x + rr(rng, -0.3, 0.3), y + rr(rng, -0.3, 0.3), rr(rng, 1.4, 1.7));
+        rock(P, rng, x + rr(rng, -0.3, 0.3), y + rr(rng, -0.3, 0.3), cell * rr(rng, 0.3, 0.38));
       }
     }
   },
-  wood(P, L, rng, radial) {
+  wood(P, L, rng, radial, d) {
     if (radial) {
       const rings = Math.max(1, Math.floor(L / 4));
       for (let k = 1; k <= rings; k++) {
         const r = k * 2, pts = [], ph = rng() * 6;
-        for (let i = 0; i <= 48; i++) { const a = i / 48 * Math.PI * 2; const rad = r + Math.sin(a * 3 + ph) * 0.3; pts.push([Math.cos(a) * rad, Math.sin(a) * rad]); }
+        const a0 = rng() * 6, gapLen = rng() < 0.6 ? rr(rng, 0.4, 1.4) : 0;
+        for (let i = 0; i <= 48; i++) { const a = a0 + i / 48 * (Math.PI * 2 - gapLen); const rad = r + Math.sin(a * 3 + ph) * 0.3; pts.push([Math.cos(a) * rad, Math.sin(a) * rad]); }
         P.line(pts, 1);
       }
       return;
     }
-    const lines = 3;
-    for (let i = 0; i < lines; i++) {
-      const x0 = (i - (lines - 1) / 2) * 2.2, ph = rng() * 6;
-      let y = L / 2;
-      while (y > -L / 2) {
-        const seg = Math.min(y + L / 2, rr(rng, 3, 9));
+    for (const x0 of spread1D(rng, Math.max(1, Math.round(3 * d)), 8, 2)) {
+      const ph = rng() * 6;
+      let y = L / 2 - rr(rng, 0, L * 0.3);
+      const end = -L / 2 + rr(rng, 0, L * 0.3);
+      while (y > end) {
+        const seg = Math.min(y - end, Math.max(1.5, rr(rng, 0.2, 0.8) * L));
         const pts = [];
         for (let s = 0; s <= seg; s += 0.75) pts.push([x0 + Math.sin((y - s) / 4 + ph) * 0.6, y - s]);
         P.line(pts, 1);
-        y -= seg + (rng() < 0.4 ? 1.5 : 0);
+        y -= seg + rr(rng, 1.5, 3);
       }
     }
-    if (L > 8 && rng() < 0.5) P.ellipse(rr(rng, -2, 2), rr(rng, -L / 4, L / 4), 1, 1.6);
+    if (L > 10 && rng() < 0.35) P.ellipse(rr(rng, -2, 2), rr(rng, -L / 4, L / 4), 0.8, 1.4);
   },
   cracks(P, L, rng, radial) {
-    if (radial) { const n = 3 + Math.floor(rng() * 3); for (let i = 0; i < n; i++) crackWalk(P, rng, 0, 0, ang(rng), L / 2 * rr(rng, 0.7, 1), 0); }
-    else crackWalk(P, rng, rr(rng, -1, 1), L / 2, rr(rng, -0.2, 0.2), L, 0);
+    const vigor = rr(rng, 0.55, 1);
+    if (radial) { for (const a of spreadAngles(rng, 3 + Math.floor(rng() * 3), 0.8)) crackWalk(P, rng, 0, 0, a, vlen(rng, L / 2, vigor, 2), 0); }
+    else crackWalk(P, rng, rr(rng, -1, 1), L / 2, rr(rng, -0.25, 0.25), Math.max(2, L * vigor), 0);
   },
-  droplets(P, L, rng, radial) {
-    const n = radial ? Math.max(1, Math.round(L * L / 18)) : Math.max(1, Math.round(L / 3));
-    for (let i = 0; i < Math.min(n, 100); i++) {
-      const [x, y] = scatterPoint(rng, L, radial, 5);
-      const r = rr(rng, 0.6, 1.3);
+  droplets(P, L, rng, radial, d) {
+    const r0 = clampN(L / 9, 0.4, 1.3);
+    const n = Math.max(1, Math.round(footArea(L, radial, 6) / 14 * d));
+    for (const [x, y] of spread2D(rng, Math.min(n, 100), footSampler(rng, L, radial, 6), 2 * r0 + 1.5)) {
+      const r = r0 * rr(rng, 0.6, 1.2);
       P.dot(x, y, r);
-      if (!radial && rng() < 0.6) P.line([[x, y], [x, y - r - rr(rng, 0.5, 2)]], 0.9);
+      if (!radial && rng() < 0.5) P.line([[x, y], [x, y - r - rr(rng, 0.5, Math.max(1, L / 6))]], 0.9);
     }
   },
-  splatter(P, L, rng, radial) {
-    P.dot(0, radial ? 0 : L / 2 - 1.5, 1.6);
-    const n = radial ? 14 : 10;
+  splatter(P, L, rng, radial, d) {
+    const cr = clampN(L / 8, 0.5, 1.6);
+    const by = radial ? 0 : L / 2 - cr;
+    P.dot(0, by, cr);
+    const n = Math.max(3, Math.round((radial ? 12 : 8) * d));
     for (let i = 0; i < n; i++) {
-      const a = radial ? ang(rng) : rr(rng, -0.45, 0.45);
-      const d = (radial ? L / 2 : L - 1.5) * Math.pow(rng(), 0.7);
-      const bx = 0, by = radial ? 0 : L / 2 - 1.5;
-      const x = bx + Math.sin(a) * d, y = by - Math.cos(a) * d;
-      if (rng() < 0.4) P.line([[bx + Math.sin(a) * 1.2, by - Math.cos(a) * 1.2], [bx + Math.sin(a) * Math.min(d, 3.5), by - Math.cos(a) * Math.min(d, 3.5)]], 1);
-      P.dot(x, y, rr(rng, 0.45, 1.0));
+      const a = radial ? ang(rng) : rr(rng, -0.5, 0.5);
+      const dist = (radial ? L / 2 : L - cr) * Math.pow(rng(), 0.6);
+      const x = Math.sin(a) * dist, y = by - Math.cos(a) * dist;
+      if (dist > cr + 1.5 && rng() < 0.35) P.line([[Math.sin(a) * cr, by - Math.cos(a) * cr], [Math.sin(a) * Math.min(dist, cr + 2.5), by - Math.cos(a) * Math.min(dist, cr + 2.5)]], 1);
+      P.dot(x, y, rr(rng, 0.4, Math.max(0.5, cr * 0.6)));
     }
   },
-  speckle(P, L, rng, radial) {
-    const n = radial ? Math.max(1, Math.round(L * L * 0.25)) : Math.max(1, Math.round(L * 1.4));
-    for (let i = 0; i < Math.min(n, 400); i++) { const [x, y] = scatterPoint(rng, L, radial, 4); P.rect(Math.floor(x), Math.floor(y), 1, 1); }
+  speckle(P, L, rng, radial, d) {
+    const n = Math.max(1, Math.round(footArea(L, radial, 5) * 0.14 * d));
+    for (const [x, y] of spread2D(rng, Math.min(n, 400), footSampler(rng, L, radial, 5), 1.5)) P.rect(Math.floor(x), Math.floor(y), 1, 1);
   },
-  moss(P, L, rng, radial) {
-    const n = radial ? Math.max(1, Math.round(L * L / 20)) : Math.max(1, Math.round(L / 3));
-    for (let i = 0; i < Math.min(n, 80); i++) {
-      const [cx, cy] = scatterPoint(rng, Math.max(L - 2, 1), radial, 3);
-      const k = 5 + Math.floor(rng() * 4);
-      for (let j = 0; j < k; j++) P.dot(cx + rr(rng, -1.5, 1.5), cy + rr(rng, -1.5, 1.5), rr(rng, 0.5, 0.8));
+  moss(P, L, rng, radial, d) {
+    const n = Math.max(1, Math.round(footArea(L, radial, 5) / 16 * d));
+    for (const [cx, cy] of spread2D(rng, Math.min(n, 80), footSampler(rng, Math.max(L - 2, 1), radial, 5), 3)) {
+      const k = 2 + Math.floor(rng() * 3);
+      for (let j = 0; j < k; j++) P.rect(Math.floor(cx + rr(rng, -1.2, 1.2)), Math.floor(cy + rr(rng, -1.2, 1.2)), 1, 1);
     }
   },
-  leaves(P, L, rng, radial) {
+  leaves(P, L, rng, radial, d) {
+    const ry = clampN(L / 8, 0.8, 1.7), rx = Math.max(0.5, ry * 0.5);
     if (radial) {
-      const n = Math.max(3, Math.round(L * 0.9));
-      for (let i = 0; i < n; i++) { const a = ang(rng), r = rr(rng, 1, L / 2); P.ellipse(Math.cos(a) * r, Math.sin(a) * r, 0.8, 1.7, a + Math.PI / 2); }
+      const n = Math.max(3, Math.round(footArea(L, true, 0) / 10 * d));
+      for (const [x, y] of spread2D(rng, Math.min(n, 60), footSampler(rng, L, true, 0), 2 * ry + 0.6)) P.ellipse(x, y, rx, ry, Math.atan2(y, x) + Math.PI / 2);
       return;
     }
-    P.line([[0, L / 2], [0, -L / 2]], 0.8);
+    const stem = Math.max(2, L * rr(rng, 0.6, 1));
+    P.line(strand(0, L / 2, rr(rng, -0.15, 0.15), stem, rr(rng, -0.4, 0.4)), 0.8);
     let side = rng() < 0.5 ? 1 : -1;
-    for (let y = L / 2 - 1.5; y > -L / 2; y -= rr(rng, 2, 3)) {
-      P.ellipse(side * 1.4, y, 0.8, 1.7, side * 0.8); side = -side;
+    for (let y = L / 2 - 1.5; y > L / 2 - stem; y -= rr(rng, 2, 3.5)) {
+      if (rng() < 0.8) P.ellipse(side * (rx + 0.9), y, rx, ry, side * 0.7);
+      side = -side;
     }
   },
-  scratches(P, L, rng, radial) {
-    const n = 3 + Math.floor(rng() * 2);
-    for (let i = 0; i < n; i++) {
-      if (radial) { const a = ang(rng), l = L / 2 * rr(rng, 0.6, 1); const o = rr(rng, -1.5, 1.5); P.line([[Math.cos(a) * l + o, Math.sin(a) * l], [-Math.cos(a) * l + o, -Math.sin(a) * l]], 0.9); }
-      else { const x = rr(rng, -3, 3), l = L * rr(rng, 0.6, 1), t = rr(rng, -0.15, 0.15), y0 = rr(rng, -L / 2, L / 2 - l) + l; P.line([[x, y0], [x + Math.sin(t) * l, y0 - l]], 0.9); }
+  scratches(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.6, 1);
+    const n = Math.max(1, Math.round(3 * d));
+    if (radial) {
+      for (const a of spreadAngles(rng, n, 0.4)) { const l = vlen(rng, L / 2, vigor); const o = rr(rng, -1.5, 1.5); P.line([[Math.cos(a) * l + o, Math.sin(a) * l], [-Math.cos(a) * l * rr(rng, 0, 1) + o, -Math.sin(a) * l * rr(rng, 0, 1)]], 0.9); }
+      return;
+    }
+    const tilt = rr(rng, -0.2, 0.2);
+    for (const x of spread1D(rng, n, 8, 2)) {
+      const l = vlen(rng, L, vigor), y0 = rr(rng, -L / 2 + l, L / 2);
+      P.line([[x, y0], [x + Math.sin(tilt + rr(rng, -0.05, 0.05)) * l, y0 - l]], 0.9);
     }
   },
   vines(P, L, rng, radial) {
     const doVine = (x, y, dir, len) => {
-      const pts = strand(x, y, dir, len, 0, 0.5, 0.45, 8, rng() * 6);
+      const pts = strand(x, y, dir, len, rr(rng, -0.4, 0.4), 0.5, 0.4, rr(rng, 6, 10), rng() * 6);
       P.line(pts, 1);
-      for (let i = 3; i < pts.length - 1; i += 4 + Math.floor(rng() * 3)) {
+      for (let i = 4; i < pts.length - 1; i += 5 + Math.floor(rng() * 4)) {
         const [px, py] = pts[i];
-        if (rng() < 0.55) P.ellipse(px + (rng() < 0.5 ? -1.2 : 1.2), py, 0.8, 0.8);
-        else { const s = rng() < 0.5 ? -1 : 1; P.line([[px, py], [px + s * 1.2, py - 0.8], [px + s * 1.6, py - 1.8], [px + s * 1, py - 2.2]], 0.8); }
+        const s = rng() < 0.5 ? -1 : 1;
+        if (rng() < 0.55) P.rect(Math.floor(px + s * 1.5), Math.floor(py), 1, 1);
+        else P.line([[px, py], [px + s * 1.2, py - 0.8], [px + s * 1.8, py - 2]], 0.8);
       }
     };
-    if (radial) { const n = 3; for (let i = 0; i < n; i++) doVine(0, 0, ang(rng), L / 2); }
-    else doVine(0, L / 2, 0, L);
+    const vigor = rr(rng, 0.6, 1);
+    if (radial) { for (const a of spreadAngles(rng, 3, 1)) doVine(0, 0, a, vlen(rng, L / 2, vigor, 2)); }
+    else doVine(rr(rng, -1, 1), L / 2, 0, Math.max(2, L * vigor));
   },
-  bark(P, L, rng, radial) {
+  bark(P, L, rng, radial, d) {
     if (radial) {
-      const n = Math.max(4, Math.round(L * 0.8));
-      for (let i = 0; i < n; i++) { const a = ang(rng), r0 = rr(rng, 0, L / 2 - 2), r1 = r0 + rr(rng, 2, 4); P.line([[Math.cos(a) * r0, Math.sin(a) * r0], [Math.cos(a) * r1, Math.sin(a) * r1]], 1); }
+      const n = Math.max(3, Math.round(L * 0.6 * d));
+      for (const a of spreadAngles(rng, Math.min(n, 40), 0.2)) { const r0 = rr(rng, 0.5, L / 2 - 1), r1 = Math.min(L / 2, r0 + rr(rng, 1, 4)); P.line([[Math.cos(a) * r0, Math.sin(a) * r0], [Math.cos(a) * r1, Math.sin(a) * r1]], 1); }
       return;
     }
-    for (let col = -3; col <= 3; col += 2) {
-      let y = L / 2;
-      let x = col + rr(rng, -0.4, 0.4);
+    for (const col of spread1D(rng, Math.max(2, Math.round(4 * d)), 9, 2)) {
+      let y = L / 2 - rr(rng, 0, 2);
+      let x = col;
       while (y > -L / 2) {
-        const seg = Math.min(rr(rng, 2, 5), y + L / 2);
+        const seg = Math.min(Math.max(1, rr(rng, 0.15, 0.6) * L), y + L / 2);
         P.line([[x, y], [x + rr(rng, -0.4, 0.4), y - seg]], 1);
-        y -= seg + rr(rng, 1, 2); x = col + rr(rng, -0.5, 0.5);
+        y -= seg + rr(rng, 1, 2.5); x = col + rr(rng, -0.5, 0.5);
       }
     }
   },
   roots(P, L, rng, radial) {
-    if (radial) { const n = 3 + Math.floor(rng() * 2); for (let i = 0; i < n; i++) rootTree(P, rng, 0, 0, ang(rng), L / 2, 0); }
-    else rootTree(P, rng, 0, -L / 2, Math.PI, L, 0); // grows downward
+    const vigor = rr(rng, 0.6, 1);
+    if (radial) { for (const a of spreadAngles(rng, 3 + Math.floor(rng() * 2), 0.9)) rootTree(P, rng, 0, 0, a, vlen(rng, L / 2, vigor, 2), 0); }
+    else rootTree(P, rng, rr(rng, -1, 1), -L / 2, Math.PI + rr(rng, -0.2, 0.2), Math.max(2, L * vigor), 0); // grows downward
   },
-  drips(P, L, rng, radial) {
+  drips(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.6, 1);
     if (radial) {
-      P.dot(0, 0, 1.5);
-      const n = 6 + Math.floor(rng() * 3);
-      for (let i = 0; i < n; i++) { const a = ang(rng), l = L / 2 * rr(rng, 0.35, 1); const ex = Math.sin(a) * l, ey = -Math.cos(a) * l; P.line([[0, 0], [ex, ey]], 1); P.dot(ex, ey, 0.9); }
+      const cr = clampN(L / 10, 0.5, 1.5);
+      P.dot(0, 0, cr);
+      for (const a of spreadAngles(rng, Math.max(3, Math.round(6 * d)), 0.6)) { const l = vlen(rng, L / 2, vigor); const ex = Math.sin(a) * l, ey = -Math.cos(a) * l; P.line([[0, 0], [ex, ey]], 1); if (l > 3) P.dot(ex, ey, 0.7); }
       return;
     }
     const top = -L / 2;
-    P.line([[-3.5, top], [3.5, top]], 1.2);
-    for (let x = -3; x <= 3; x += rr(rng, 1.5, 2.5)) {
-      const l = L * rr(rng, 0.25, 1);
+    P.line([[-4, top], [4, top]], 1);
+    for (const x of spread1D(rng, Math.max(2, Math.round(4 * d)), 8, 2)) {
+      const l = vlen(rng, L, vigor, 1);
       P.line([[x, top], [x, top + l]], 1);
-      P.dot(x, top + l, 0.9);
+      if (l > 4 && rng() < 0.7) P.dot(x, top + l, 0.75);
     }
   },
-  crystals(P, L, rng, radial) {
-    const n = radial ? 7 : 5;
-    for (let i = 0; i < n; i++) {
-      const a = radial ? ang(rng) : rr(rng, -0.55, 0.55);
-      const len = (radial ? L / 2 : L) * rr(rng, 0.45, 1);
-      const bx = radial ? 0 : rr(rng, -1.5, 1.5), by = radial ? 0 : L / 2;
-      const bw = rr(rng, 0.8, 1.3);
+  crystals(P, L, rng, radial, d) {
+    const vigor = rr(rng, 0.65, 1);
+    const angles = radial ? spreadAngles(rng, Math.max(3, Math.round(6 * d)), 0.5) : spread1D(rng, Math.max(2, Math.round(4 * d)), 1.3, 0.3);
+    for (const a of angles) {
+      const len = vlen(rng, radial ? L / 2 : L, vigor, 2);
+      const bx = radial ? 0 : rr(rng, -2, 2), by = radial ? 0 : L / 2;
+      const bw = clampN(len / 8, 0.5, 1.3);
       const tx = bx + Math.sin(a) * len, ty = by - Math.cos(a) * len;
       const nx = Math.cos(a) * bw, ny = Math.sin(a) * bw;
       P.poly([[bx - nx, by - ny], [bx + nx, by + ny], [tx, ty]]);
@@ -393,7 +458,8 @@ let scratch = null;
  * Returns { w, h, ox, oy, mask: Float32Array, hard }
  * Stamp pixel (i,j) lands on canvas pixel (floor(dabX) - ox + i, floor(dabY) - oy + j).
  */
-export function makeStamp(shape, variant, size, seed, falloff, antialias) {
+export function makeStamp(shape, variant, size, seed, falloff, antialias, density = 100) {
+  const dens = Math.max(0.1, density / 100);
   const L = Math.max(1, size);
   const E = Math.ceil(L / 2 + 8);
   const D = E * 2 + 1;
@@ -407,7 +473,7 @@ export function makeStamp(shape, variant, size, seed, falloff, antialias) {
     ctx.clearRect(0, 0, scratch.width, scratch.height);
     ctx.setTransform(SS, 0, 0, SS, (E + 0.5) * SS, (E + 0.5) * SS);
     ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
-    (GEN[shape] || GEN.round)(new Pen(ctx, variant === 'horizontal'), L, rng, variant === 'radial');
+    (GEN[shape] || GEN.round)(new Pen(ctx, variant === 'horizontal'), L, rng, variant === 'radial', dens);
     const src = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
     for (let j = 0; j < D; j++) for (let i = 0; i < D; i++) {
       let s = 0;
@@ -419,7 +485,7 @@ export function makeStamp(shape, variant, size, seed, falloff, antialias) {
     }
   } else {
     const P = new HardPen(D, E, variant === 'horizontal');
-    (GEN[shape] || GEN.round)(P, L, rng, variant === 'radial');
+    (GEN[shape] || GEN.round)(P, L, rng, variant === 'radial', dens);
     for (let k = 0; k < D * D; k++) cov[k] = P.buf[k];
   }
   let minX = D, minY = D, maxX = -1, maxY = -1;

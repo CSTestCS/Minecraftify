@@ -432,6 +432,7 @@ function renderBrushPanel() {
   }
   b.append(sRow('Direction', seg));
   b.append(slider('brush', 'size', 'Size', 1, 64, 1, 'px'));
+  b.append(slider('brush', 'density', 'Density', 20, 250, 1, '%'));
   b.append(slider('brush', 'falloff', 'Falloff', 0, 100, 1, '%'));
   const aa = checks('brush', 'Edges', [['antialias', 'Anti-aliasing']]);
   aa.querySelector('input').addEventListener('change', () => renderBrushPanel());
@@ -439,7 +440,7 @@ function renderBrushPanel() {
   b.append(slider('brush', 'spacing', 'Spacing', 5, 300, 1, '%'));
   b.append(slider('brush', 'flow', 'Flow', 1, 100, 1, '%'));
   b.append(checks('brush', 'Stamps', [['jitter', 'Randomize each dab']]));
-  b.append(el('div', { class: 'muted' }, 'Size extends strands / veins / scatter area rather than scaling the shape.'));
+  b.append(el('div', { class: 'muted' }, 'Size extends strands / veins / scatter area rather than scaling the shape. Density sets how many strands or pieces each dab has. Spacing is relative to the brush footprint.'));
 }
 function syncBrushPanel() { renderBrushPanel(); }
 const shapeName = (id) => (BRUSH_SHAPES.find((s) => s.id === id) || {}).name || id;
@@ -477,12 +478,12 @@ let stampCache = null, previewStamp = null;
 function invalidateStamps() { stampCache = null; previewStamp = null; }
 function getStamp(seed) {
   const b = S.brush;
-  if (!b.jitter) { if (!stampCache) stampCache = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias); return stampCache; }
-  return makeStamp(b.shape, b.variant, b.size, seed, b.falloff, b.antialias);
+  if (!b.jitter) { if (!stampCache) stampCache = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density); return stampCache; }
+  return makeStamp(b.shape, b.variant, b.size, seed, b.falloff, b.antialias, b.density);
 }
 function getPreviewStamp() {
   const b = S.brush;
-  if (!previewStamp) previewStamp = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias);
+  if (!previewStamp) previewStamp = makeStamp(b.shape, b.variant, b.size, 1, b.falloff, b.antialias, b.density);
   return previewStamp;
 }
 

@@ -175,7 +175,9 @@ export class ToolController {
       d.last = [p.x, p.y];
     } else if (d.kind === 'mat-brush') {
       const b = this.app.brushSettings();
-      const spacing = Math.max(0.5, b.size * b.spacing / 100);
+      // spacing relative to the brush's real footprint (strand brushes are wider than their size)
+      const st = this.app.getPreviewStamp();
+      const spacing = Math.max(0.5, Math.max(b.size, (st.w + st.h) / 2) * b.spacing / 100);
       const [lx, ly] = d.last;
       const dist = Math.hypot(p.x - lx, p.y - ly);
       let tpos = spacing - d.carry;

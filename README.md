@@ -19,8 +19,9 @@ A Windows desktop app for editing Minecraft textures with **selections and mater
    * **Brush**: 20 procedural shapes (round, square, grass, fur, hair, stone, cobble, wood grain,
      cracks, droplets, splatter, speckle, moss, leaves, scratches, vines, bark, roots, drips,
      crystals), each in vertical / horizontal / radial variants. Size *extends* the shape (longer
-     blades, longer cracks, a larger scatter area) rather than scaling it up. Falloff,
-     anti-aliasing (off = crisp pixel-exact shapes with no partial pixels), spacing, flow,
+     blades, longer cracks, a larger scatter area) rather than scaling it up, and lengths vary strongly within and between dabs. Falloff,
+     density (strands / pieces per dab), anti-aliasing (off = crisp pixel-exact shapes with no
+     partial pixels), spacing, flow,
      per-dab randomization.
 5. **Paint** with the material brush (B). The material behaves as if it were already tiled over the
    whole canvas under a black mask, and the brush *reveals* it, clipped to the selection.

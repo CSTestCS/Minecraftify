@@ -124,7 +124,7 @@ export function defaultSettings() {
     },
     rotation: { enabled: false, r90: true, r180: true, r270: true, flip: false, seed: 1 },
     opacity: { mode: 'raw', value: 100, strength: 100, invert: false },
-    brush: { shape: 'round', variant: 'radial', size: 4, falloff: 0, antialias: false, spacing: 50, flow: 100, jitter: true, wrap: false }
+    brush: { shape: 'round', variant: 'radial', size: 4, density: 100, falloff: 0, antialias: false, spacing: 50, flow: 100, jitter: true, wrap: false }
   };
 }
 
