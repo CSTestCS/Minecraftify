@@ -1,0 +1,48 @@
+{
+  "name": "minecraftify",
+  "productName": "Minecraftify",
+  "version": "1.0.0",
+  "description": "Selection-driven material painter for Minecraft textures",
+  "main": "main.js",
+  "author": "Minecraftify",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "vendor": "node scripts/vendor.js",
+    "dist:win": "electron-builder --win portable nsis --x64",
+    "pack:win": "electron-packager . Minecraftify --platform=win32 --arch=x64 --out=dist --overwrite --ignore=^/dist --ignore=^/scripts --ignore=^/test"
+  },
+  "build": {
+    "appId": "com.minecraftify.app",
+    "productName": "Minecraftify",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Minecraftify-${version}-portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Minecraftify-${version}-setup.exe"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "three": "^0.170.0"
+  }
+}

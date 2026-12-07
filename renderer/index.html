@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Minecraftify</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="topbar">
+    <div id="toolOptions" class="opts"></div>
+    <div class="spacer"></div>
+    <div id="sessionBar" class="session idle">
+      <span id="sessionLabel">No pending edits</span>
+      <button id="btnConfirm" class="primary" title="Confirm edits (Enter)">✔ Confirm</button>
+      <button id="btnDiscard" title="Discard edits (Esc)">✖ Discard</button>
+    </div>
+    <div class="group" title="Darken everything outside the selection to focus on it (T)">
+      <label class="chk"><input type="checkbox" id="tintToggle"> Focus tint</label>
+      <input type="color" id="tintColor" value="#000000">
+      <input type="range" id="tintOpacity" min="10" max="95" value="55" style="width:70px">
+    </div>
+    <div class="group">
+      <label class="chk" title="Show the texture tiled around itself; painting wraps seamlessly (Ctrl+T)"><input type="checkbox" id="tileToggle"> Tile view</label>
+      <label class="chk" title="Pixel grid (Ctrl+G)"><input type="checkbox" id="gridToggle" checked> Grid</label>
+    </div>
+    <div class="seg" id="viewMode">
+      <button data-v="canvas" class="on">Canvas</button>
+      <button data-v="split">Split</button>
+      <button data-v="3d">3D</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="toolbox">
+      <div id="toolButtons"></div>
+      <div class="swatches">
+        <div id="swPrimary" class="swatch" title="Primary color (left click)"></div>
+        <div id="swSecondary" class="swatch secondary" title="Secondary color (right click)"></div>
+        <button id="swSwap" title="Swap colors (X)">⇄</button>
+      </div>
+      <input type="color" id="colorInput" style="display:none">
+      <div class="alphaRow"><span>A</span><input type="number" id="primaryAlpha" min="0" max="255" value="255" title="Primary color alpha"></div>
+    </div>
+
+    <div id="views" class="mode-canvas">
+      <div id="canvasWrap"><canvas id="canvas"></canvas><div id="toast"></div></div>
+      <div id="modelWrap">
+        <div id="modelToolbar">
+          <button id="btnImportModel" title="Import .json / .java model (Ctrl+M)">Import model…</button>
+          <span id="modelName" class="muted">Default cube</span>
+          <select id="modelTexKey" title="Which model texture variable shows the texture being edited"></select>
+          <label title="Tile .json models; each copy is a 16×16×16 block">Tile
+            <select id="modelTileCount"><option value="1">1</option><option value="3">3×3</option><option value="5">5×5</option></select>
+          </label>
+          <select id="modelTileLayout"><option value="floor">Floor</option><option value="wall">Wall</option><option value="cube">Cube</option></select>
+          <button id="btnFitModel" title="Reset camera">⌂</button>
+          <button id="btnResetModel" title="Back to default cube">Cube</button>
+        </div>
+        <div id="modelHost"></div>
+      </div>
+    </div>
+
+    <div id="panel">
+      <section class="sec" id="secMaterials">
+        <header><span>Materials</span>
+          <span class="hbtns">
+            <button id="btnMatFolder" title="Open the materials folder - drop your own textures there">📂</button>
+            <button id="btnMatRefresh" title="Rescan the materials folder">⟳</button>
+          </span>
+        </header>
+        <div class="body">
+          <input type="search" id="matSearch" placeholder="Filter materials…">
+          <div id="matGrid"></div>
+        </div>
+      </section>
+
+      <section class="sec" id="secPreview">
+        <header><span id="matTitle">Material</span><span class="hbtns"><button id="btnResetAll" title="Reset all settings of this material">Reset all</button></span></header>
+        <div class="body previewBody">
+          <canvas id="matPreview" width="144" height="144"></canvas>
+          <div class="previewSide">
+            <button id="btnMatFill" title="Reveal the material over the whole selection (Ctrl+Shift+F)">Fill selection</button>
+            <button id="btnMatClear" title="Hide all revealed material inside the selection">Clear revealed</button>
+            <div class="seg small" id="matMode">
+              <button data-m="reveal" class="on" title="Paint to reveal material">Reveal</button>
+              <button data-m="hide" title="Paint to hide material (or right-drag / Alt-drag)">Hide</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="secColor"><header><span>Color override</span><span class="hbtns"><button data-reset="color">Reset</button></span></header><div class="body"></div></section>
+      <section class="sec" id="secRotation"><header><span>Random rotation</span><span class="hbtns"><button data-reset="rotation">Reset</button></span></header><div class="body"></div></section>
+      <section class="sec" id="secOpacity"><header><span>Opacity</span><span class="hbtns"><button data-reset="opacity">Reset</button></span></header><div class="body"></div></section>
+      <section class="sec" id="secBrush"><header><span>Brush</span><span class="hbtns"><button data-reset="brush">Reset</button></span></header><div class="body"></div></section>
+
+      <section class="sec" id="secTiling">
+        <header><span>Tiling preview</span>
+          <span class="hbtns">
+            <select id="tilePrevSource"><option value="auto">Selection / whole</option><option value="whole">Whole texture</option></select>
+          </span>
+        </header>
+        <div class="body"><canvas id="tilePreview" width="240" height="240"></canvas></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="statusbar">
+    <span id="stSize"></span>
+    <span id="stPos"></span>
+    <span id="stSel"></span>
+    <span id="stZoom"></span>
+    <span class="spacer"></span>
+    <span id="stFile"></span>
+  </div>
+
+  <div id="modal" class="hidden"><div class="dialog"><h3 id="modalTitle"></h3><div id="modalBody"></div><div class="buttons" id="modalButtons"></div></div></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
